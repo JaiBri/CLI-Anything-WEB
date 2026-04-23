@@ -15,7 +15,7 @@ for _stream in (sys.stdout, sys.stderr):
 
 import click
 
-from .commands.actions import comment_group, saved_group, submit, vote
+from .commands.actions import comment_group, message_group, saved_group, submit, vote
 from .commands.auth_cmd import auth
 from .commands.feed import feed
 from .commands.me import me
@@ -54,6 +54,7 @@ cli.add_command(vote)
 cli.add_command(submit)
 cli.add_command(comment_group, "comment")
 cli.add_command(saved_group, "saved")
+cli.add_command(message_group, "message")
 
 
 def _print_repl_help():

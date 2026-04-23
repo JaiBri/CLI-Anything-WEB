@@ -255,3 +255,32 @@ def unsave_thing(thing_id, use_json):
             print_json({"success": True, "action": "unsave", "id": thing_id})
         else:
             click.echo(f"  Unsaved {thing_id}")
+
+
+# ── Message ───────────────────────────────────────────────────
+
+@click.group("message")
+def message_group():
+    """Send private messages (requires login)."""
+
+
+@message_group.command("send")
+@click.option("--to", required=True, help="Recipient username (no u/ prefix).")
+@click.option("--subject", required=True, help="Message subject.")
+@click.option("--text", required=True, help="Message body.")
+@click.option("--json", "use_json", is_flag=True, help="Output as JSON.")
+def send_message(to, subject, text, use_json):
+    """Send a private message to a Reddit user."""
+    use_json = resolve_json_mode(use_json)
+    text = text.encode("utf-8").decode("unicode_escape") if "\\n" in text else text
+    with handle_errors(json_mode=use_json):
+        client = RedditClient()
+        result = client.send_message(to, subject, text)
+        errors = result.get("json", {}).get("errors", [])
+        if errors:
+            msg = "; ".join(str(e) for e in errors)
+            raise SubmitError(f"Message failed: {msg}")
+        if use_json:
+            print_json({"success": True, "to": to, "subject": subject})
+        else:
+            click.echo(f"  PM sent to /u/{to}")

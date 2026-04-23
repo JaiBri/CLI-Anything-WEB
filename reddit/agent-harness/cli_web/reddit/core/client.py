@@ -387,3 +387,11 @@ class RedditClient:
         """Delete own post or comment (requires auth)."""
         return self._oauth_post("/api/del", data={"id": thing_id})
 
+    # ── Authenticated: Message ───────────────────────────────────
+
+    def send_message(self, to: str, subject: str, text: str) -> dict:
+        """Send a private message to a user (requires auth)."""
+        return self._oauth_post("/api/compose", data={
+            "to": to, "subject": subject, "text": text, "api_type": "json",
+        })
+
