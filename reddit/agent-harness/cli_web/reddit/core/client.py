@@ -8,7 +8,7 @@ from __future__ import annotations
 
 from curl_cffi import requests as curl_requests
 
-from .auth import get_bearer_token, get_cookies, load_auth
+from .auth import get_bearer_token, get_cookies, get_session_cookie, load_auth
 from .exceptions import (
     AuthError,
     NetworkError,
@@ -58,9 +58,9 @@ class RedditClient:
 
     def _handle_response(self, resp, path: str = "") -> dict | list:
         if resp.status_code == 401:
-            raise AuthError("Authentication required. Run: cli-web-reddit auth login", recoverable=True)
+            raise AuthError("Session expired. Run: cli-web-reddit auth login", recoverable=True)
         if resp.status_code == 403:
-            raise AuthError("Access denied. Token may have expired. Run: cli-web-reddit auth login", recoverable=True)
+            raise AuthError("Access denied (likely expired session). Run: cli-web-reddit auth login", recoverable=True)
         if resp.status_code == 404:
             raise NotFoundError(f"Not found: {path}")
         if resp.status_code == 429:
@@ -107,7 +107,12 @@ class RedditClient:
 
     def _oauth_request(self, method: str, path: str, params: dict | None = None,
                        data: dict | None = None) -> dict | list:
-        """Execute an authenticated request with single retry on recoverable AuthError."""
+        """Execute an authenticated request with single retry on recoverable AuthError.
+
+        Used for writes (POST). Bearer token rotates every 24h — when expired,
+        callers must run `cli-web-reddit auth login`. Reads keep working via
+        the long-lived reddit_session cookie (~6mo TTL).
+        """
         url = f"{OAUTH_URL}{path}"
         for attempt in range(2):
             try:
@@ -124,7 +129,11 @@ class RedditClient:
             except AuthError as exc:
                 if attempt == 0 and exc.recoverable:
                     continue  # retry once
-                raise
+                raise AuthError(
+                    "Bearer token expired (writes need re-auth; reads still work). "
+                    "Run: cli-web-reddit auth login",
+                    recoverable=False,
+                )
 
     def _oauth_get_listing(
         self, path: str, limit: int = 25, after: str | None = None,
@@ -140,6 +149,36 @@ class RedditClient:
     def _oauth_post(self, path: str, data: dict | None = None) -> dict:
         """Authenticated POST to oauth.reddit.com. Retries once on recoverable AuthError."""
         return self._oauth_request("POST", path, data=data)
+
+    # ── Cookie-auth helpers (long-lived reads) ──────────────────
+
+    def _cookie_get(self, path: str, params: dict | None = None) -> dict | list:
+        """Authenticated GET to www.reddit.com using reddit_session cookie (~6mo TTL).
+
+        Used for read endpoints. Writes still go through _oauth_post (Bearer, 24h TTL).
+        """
+        session = get_session_cookie()
+        if not session:
+            raise AuthError("Not logged in. Run: cli-web-reddit auth login")
+        url = f"{BASE_URL}{path}"
+        try:
+            resp = self._session.get(
+                url, params=params, cookies={"reddit_session": session}
+            )
+        except Exception as exc:
+            raise NetworkError(f"Request failed: {exc}") from exc
+        return self._handle_response(resp, path)
+
+    def _cookie_get_listing(
+        self, path: str, limit: int = 25, after: str | None = None,
+        extra_params: dict | None = None,
+    ) -> dict:
+        params: dict = {"limit": limit, "raw_json": 1}
+        if after:
+            params["after"] = after
+        if extra_params:
+            params.update(extra_params)
+        return self._cookie_get(path, params=params)
 
     # ── Feed ──────────────────────────────────────────────────
 
@@ -293,29 +332,41 @@ class RedditClient:
         path = f"/comments/{post_id}/_/{comment_id}.json"
         return self._get(path, params={"context": context, "depth": depth})
 
-    # ── Authenticated: Me ────────────────────────────────────────
+    # ── Authenticated: Me (cookie auth, ~6mo TTL) ───────────────
 
     def me(self) -> dict:
-        """Get current user's profile (requires auth)."""
-        return self._oauth_get("/api/v1/me")
+        """Get current user's profile (requires auth).
+
+        Uses cookie auth against www.reddit.com — the response is wrapped
+        as {"kind": "t2", "data": {...}}, so we unwrap to match the legacy
+        oauth.reddit.com return shape callers expect.
+        """
+        resp = self._cookie_get("/api/me.json")
+        return resp.get("data", resp) if isinstance(resp, dict) else resp
 
     def me_saved(self, limit: int = 25, after: str | None = None) -> dict:
         """Get current user's saved items (requires auth)."""
         me = self.me()
-        return self._oauth_get_listing(f"/user/{me['name']}/saved", limit=limit, after=after)
+        return self._cookie_get_listing(
+            f"/user/{me['name']}/saved.json", limit=limit, after=after
+        )
 
     def me_upvoted(self, limit: int = 25, after: str | None = None) -> dict:
         """Get current user's upvoted items (requires auth)."""
         me = self.me()
-        return self._oauth_get_listing(f"/user/{me['name']}/upvoted", limit=limit, after=after)
+        return self._cookie_get_listing(
+            f"/user/{me['name']}/upvoted.json", limit=limit, after=after
+        )
 
     def me_subscriptions(self, limit: int = 100, after: str | None = None) -> dict:
         """Get user's subscribed subreddits (requires auth)."""
-        return self._oauth_get_listing("/subreddits/mine/subscriber", limit=limit, after=after)
+        return self._cookie_get_listing(
+            "/subreddits/mine/subscriber.json", limit=limit, after=after
+        )
 
     def me_inbox(self, limit: int = 25, after: str | None = None) -> dict:
         """Get inbox messages (requires auth)."""
-        return self._oauth_get_listing("/message/inbox", limit=limit, after=after)
+        return self._cookie_get_listing("/message/inbox.json", limit=limit, after=after)
 
     # ── Authenticated: Vote ──────────────────────────────────────
 

@@ -81,11 +81,19 @@ def clear_auth() -> None:
 
 
 def get_bearer_token() -> str | None:
-    """Get the bearer token for OAuth API calls."""
+    """Get the bearer token for OAuth API calls (24h TTL — used for writes)."""
     auth = load_auth()
     if not auth:
         return None
     return auth.get("token") or None
+
+
+def get_session_cookie() -> str | None:
+    """Get the long-lived reddit_session JWT cookie (~6mo TTL — used for reads)."""
+    auth = load_auth()
+    if not auth:
+        return None
+    return auth.get("cookies", {}).get("reddit_session") or None
 
 
 def get_cookies() -> dict:
