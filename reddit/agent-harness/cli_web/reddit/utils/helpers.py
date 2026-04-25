@@ -81,7 +81,7 @@ def handle_errors(json_mode: bool = False):
 
 def print_json(data) -> None:
     """Print data as formatted JSON."""
-    click.echo(json.dumps(data, indent=2, ensure_ascii=False))
+    click.echo(json.dumps(data, indent=2, ensure_ascii=True))
 
 
 def truncate(text: str | None, length: int = 50) -> str:
